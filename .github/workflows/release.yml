@@ -6,55 +6,63 @@ on:
 
 permissions:
   contents: write   # vytvoření GitHub Release
-  id-token: write   # přihlášení do MCP registru přes GitHub OIDC
+  id-token: write   # přihlášení do registru MCP přes GitHub OIDC
+
+env:
+  PUBLISHER_VERSION: v1.8.45
+  PUBLISHER_SHA256: bc5788bfe84a5766eaed844a17116c12dc4ea1e90d840fa2fa723f7561d05a83
 
 jobs:
   release:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Bez cache: vydání nemá záviset na tom, co do ní uložily jiné běhy.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
-          cache: npm
+          package-manager-cache: false
 
-      - run: npm ci
+      - name: Ověřit verzi a připravit poznámky k vydání
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          test "$VERSION" = "$(node -p "require('./package.json').version")" \
+            || { echo "Tag ${GITHUB_REF_NAME} neodpovídá verzi v package.json"; exit 1; }
+          awk -v head="## $VERSION " 'index($0 " ", head) == 1 { on = 1; next } /^## / { on = 0 } on' CHANGELOG.md > notes.md
+          grep -q '[^[:space:]]' notes.md || { echo "V CHANGELOG.md chybí oddíl pro $VERSION"; exit 1; }
+
+      - run: npm ci --ignore-scripts
       - run: npm run typecheck
       - run: npm test
+      - run: npm run bundle
 
-      - name: Sestavit balíček .mcpb
-        run: npm run bundle
-
-      - name: Ověřit, že tag odpovídá verzi
-        run: |
-          test "v$(node -p "require('./package.json').version")" = "${GITHUB_REF_NAME}" \
-            || { echo "Tag ${GITHUB_REF_NAME} neodpovídá verzi v package.json"; exit 1; }
-
-      - name: Vytvořit GitHub Release a nahrát .mcpb
+      # Při opakovaném spuštění zůstane balíček, který už si lidé mohli stáhnout.
+      - name: Vytvořit GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "${GITHUB_REF_NAME}" cwg-mcp.mcpb --generate-notes --verify-tag
-
-      - name: Doplnit do server.json verzi a otisk balíčku
         run: |
-          export SHA=$(shasum -a 256 cwg-mcp.mcpb | cut -d' ' -f1)
+          gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1 \
+            || gh release create "$GITHUB_REF_NAME" cwg-mcp.mcpb --notes-file notes.md --verify-tag
+          gh release download "$GITHUB_REF_NAME" --pattern cwg-mcp.mcpb --output released.mcpb
+
+      - name: Doplnit do server.json verzi, adresu a otisk vydaného balíčku
+        run: |
+          export SHA=$(sha256sum released.mcpb | cut -d' ' -f1)
           export URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}/cwg-mcp.mcpb"
           node -e '
             const fs = require("fs");
             const s = JSON.parse(fs.readFileSync("server.json", "utf8"));
-            const v = process.env.GITHUB_REF_NAME.slice(1);
-            s.version = v;
-            for (const p of s.packages) {
-              p.identifier = process.env.URL;
-              p.fileSha256 = process.env.SHA;
-            }
+            s.version = process.env.GITHUB_REF_NAME.slice(1);
+            Object.assign(s.packages[0], { identifier: process.env.URL, fileSha256: process.env.SHA });
             fs.writeFileSync("server.json", JSON.stringify(s, null, 2) + "\n");
           '
 
-      - name: Publikovat do MCP registru
-        continue-on-error: true
+      - name: Publikovat do registru MCP
         run: |
-          curl -sSL "https://github.com/modelcontextprotocol/registry/releases/latest/download/mcp-publisher_$(uname -s | tr A-Z a-z)_$(uname -m | sed s/x86_64/amd64/).tar.gz" \
-            | tar xz mcp-publisher
+          curl -fsSL -o publisher.tar.gz "https://github.com/modelcontextprotocol/registry/releases/download/${PUBLISHER_VERSION}/mcp-publisher_linux_amd64.tar.gz"
+          echo "${PUBLISHER_SHA256}  publisher.tar.gz" | sha256sum -c -
+          tar xzf publisher.tar.gz mcp-publisher
           ./mcp-publisher login github-oidc
           ./mcp-publisher publish

@@ -1,9 +1,14 @@
 /** Tenký klient veřejného REST API v2 CWG Kolekce. Používá jen čtecí koncové body bez přihlášení. */
 
+import { VERSION } from './version.ts';
+
 export const DEFAULT_BASE_URL = 'https://www.cwg-kolekce.eu/api/v2';
 export const PAGE_SIZE = 100;
 const MAX_PARALLEL = 3;
 const TIMEOUT_MS = 30_000;
+const CANCELLED = 'Dotaz byl zrušen.';
+const RESULT_TTL_MS = 5 * 60 * 1000;
+const MAX_RESULTS = 10;
 const TAGS_TTL_MS = 60 * 60 * 1000;
 
 export interface UserRef { id: number; name: string }
@@ -53,16 +58,36 @@ export interface User extends UserRef {
 /** Chyba, jejíž text je určený uživateli. */
 export class CwgError extends Error {}
 
+/** Stav společný všem voláním: omezení souběhu, zapamatované štítky a výsledky. */
+interface Shared {
+  active: number;
+  waiting: (() => void)[];
+  tags: { at: number; value: Promise<TagCategory[]> } | undefined;
+  results: Map<string, { at: number; value: unknown }>;
+}
+
 export class CwgApi {
   readonly #baseUrl: string;
   readonly #fetch: typeof fetch;
-  #active = 0;
-  readonly #waiting: (() => void)[] = [];
-  #tags: { at: number; value: Promise<TagCategory[]> } | undefined;
+  #shared: Shared = { active: 0, waiting: [], tags: undefined, results: new Map() };
+  /** Jen u klienta pro jedno volání nástroje, viz forCall. */
+  #failed: AbortController | undefined;
+  #signal: AbortSignal | undefined;
 
   constructor(baseUrl: string = DEFAULT_BASE_URL, fetchImpl: typeof fetch = fetch) {
     this.#baseUrl = baseUrl.replace(/\/+$/, '');
     this.#fetch = fetchImpl;
+  }
+
+  /**
+   * Klient pro jedno volání nástroje. Po první chybě nebo po zrušení volání už neposílá další dotazy,
+   * aby server nezatěžoval web kvůli výsledku, který nikdo nedostane.
+   */
+  forCall(signal?: AbortSignal): CwgApi {
+    const api = this.#sibling();
+    api.#failed = new AbortController();
+    api.#signal = signal ? AbortSignal.any([signal, api.#failed.signal]) : api.#failed.signal;
+    return api;
   }
 
   queryXwg(filter: XwgFilter, display: XwgDisplay): Promise<Page<Xwg>> {
@@ -81,17 +106,35 @@ export class CwgApi {
     const first = await load(0);
     const offsets: number[] = [];
     for (let o = PAGE_SIZE; o < Math.min(first.count, max); o += PAGE_SIZE) offsets.push(o);
-    const rest = await Promise.all(offsets.map(load));
-    return { count: first.count, items: [first, ...rest].flatMap(p => p.items) };
+    const pages = [first];
+    // Po dávkách, ať dlouhý seznam nezaplní frontu a krátká volání nečekají až za ním.
+    for (let i = 0; i < offsets.length; i += MAX_PARALLEL) {
+      pages.push(...await Promise.all(offsets.slice(i, i + MAX_PARALLEL).map(load)));
+    }
+    return { count: first.count, items: pages.flatMap(p => p.items) };
+  }
+
+  /** Krátce si pamatuje hotový výsledek, aby se kvůli další stránce nestahovalo vše znovu. Chyby neukládá. */
+  async remember<T>(key: string, load: () => Promise<T>): Promise<T> {
+    const { results } = this.#shared;
+    const known = results.get(key);
+    if (known && Date.now() - known.at < RESULT_TTL_MS) return known.value as T;
+    const value = await load();
+    results.delete(key);
+    results.set(key, { at: Date.now(), value });
+    if (results.size > MAX_RESULTS) results.delete(results.keys().next().value!);
+    return value;
   }
 
   tagCategories(): Promise<TagCategory[]> {
-    if (!this.#tags || Date.now() - this.#tags.at > TAGS_TTL_MS) {
-      const value = this.#request<TagCategory[]>('/tags/categories');
-      this.#tags = { at: Date.now(), value };
-      value.catch(() => { this.#tags = undefined; });
+    const shared = this.#shared;
+    if (!shared.tags || Date.now() - shared.tags.at > TAGS_TTL_MS) {
+      // Štítky sdílí všechna volání, proto je zrušení jednoho z nich nesmí přerušit.
+      const value = this.#sibling().#request<TagCategory[]>('/tags/categories');
+      shared.tags = { at: Date.now(), value };
+      value.catch(() => { shared.tags = undefined; });
     }
-    return this.#tags.value;
+    return shared.tags.value;
   }
 
   /** `search` hledá část jména, `names` celé jméno bez ohledu na velikost písmen. */
@@ -103,19 +146,27 @@ export class CwgApi {
     });
   }
 
+  #sibling(): CwgApi {
+    const api = new CwgApi(this.#baseUrl, this.#fetch);
+    api.#shared = this.#shared;
+    return api;
+  }
+
   async #request<T>(path: string, init: RequestInit = {}): Promise<T> {
     await this.#acquire();
     try {
+      if (this.#signal?.aborted) throw new CwgError(CANCELLED);
       let response: Response;
       let body: string;
       try {
         response = await this.#fetch(this.#baseUrl + path, {
           ...init,
-          headers: { Accept: 'application/json', 'User-Agent': 'cwg-mcp', ...init.headers },
-          signal: AbortSignal.timeout(TIMEOUT_MS),
+          headers: { Accept: 'application/json', 'User-Agent': `cwg-mcp/${VERSION}`, ...init.headers },
+          signal: AbortSignal.any([AbortSignal.timeout(TIMEOUT_MS), ...(this.#signal ? [this.#signal] : [])]),
         });
         body = await response.text();
       } catch (e) {
+        if (this.#signal?.aborted) throw new CwgError(CANCELLED);
         if (e instanceof Error && e.name === 'TimeoutError') {
           throw new CwgError(`CWG Kolekce neodpověděla do ${TIMEOUT_MS / 1000} sekund. Zkus to později.`);
         }
@@ -128,19 +179,22 @@ export class CwgApi {
       } catch {
         throw new CwgError('CWG Kolekce vrátila odpověď, která není platný JSON.');
       }
+    } catch (e) {
+      this.#failed?.abort();
+      throw e;
     } finally {
       this.#release();
     }
   }
 
   async #acquire(): Promise<void> {
-    if (this.#active < MAX_PARALLEL) { this.#active++; return; }
+    if (this.#shared.active < MAX_PARALLEL) { this.#shared.active++; return; }
     // Místo předává #release přímo čekajícímu, počet běžících se nemění.
-    await new Promise<void>(resolve => this.#waiting.push(resolve));
+    await new Promise<void>(resolve => this.#shared.waiting.push(resolve));
   }
 
   #release(): void {
-    const next = this.#waiting.shift();
-    if (next) next(); else this.#active--;
+    const next = this.#shared.waiting.shift();
+    if (next) next(); else this.#shared.active--;
   }
 }

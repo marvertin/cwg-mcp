@@ -2,8 +2,7 @@ import { McpServer } from '@modelcontextprotocol/server';
 import * as z from 'zod';
 import { CwgApi, CwgError } from './api.ts';
 import { CwgService } from './service.ts';
-
-export const VERSION = '0.1.0';
+import { VERSION } from './version.ts';
 
 const readOnly = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true };
 
@@ -12,11 +11,11 @@ const offset = z.number().int().min(0).default(0).describe('Od které položky; 
 const order = z.enum(['name', 'newest', 'cat_no']).default('name').describe('Řazení: název, nejnověji zveřejněné, katalogové číslo (CWG bez čísla až na konci).');
 const text = z.string().optional().describe('Část názvu CWG.');
 const tags = z.array(z.string()).optional()
-  .describe('Štítky z list_tags, např. "Slovak", "Osobní", "Eventové", "SQ". Štítky stejné kategorie znamenají „nebo“, různých kategorií „a zároveň“.');
+  .describe('Štítky z list_tags, např. "Slovak", "Osobní", "Eventové", "SQ". Štítky stejné kategorie znamenají „nebo“, různých kategorií „a zároveň“. Štítek, který je ve více kategoriích, upřesni jako "origin:Neznámý".');
 
-async function run(action: () => Promise<unknown>) {
+async function run(api: CwgApi, signal: AbortSignal, action: (service: CwgService) => Promise<unknown>) {
   try {
-    return { content: [{ type: 'text' as const, text: JSON.stringify(await action()) }] };
+    return { content: [{ type: 'text' as const, text: JSON.stringify(await action(new CwgService(api.forCall(signal)))) }] };
   } catch (e) {
     if (!(e instanceof CwgError)) console.error(e);
     const message = e instanceof CwgError ? e.message : 'Neočekávaná chyba serveru cwg-mcp.';
@@ -25,7 +24,6 @@ async function run(action: () => Promise<unknown>) {
 }
 
 export function createServer(api: CwgApi = new CwgApi()): McpServer {
-  const service = new CwgService(api);
   const server = new McpServer({ name: 'cwg-mcp', title: 'CWG Kolekce (neoficiální)', version: VERSION }, {
     instructions: 'Čte CWG Kolekci (cwg-kolekce.eu), katalog a sbírky dřevěných koleček geocacherů: CWG (Czech Wood Geocoin) '
       + 'a zahraniční obdoby (SWG, AWG, PWG…), souhrnně xWG. Jen pro čtení, bez přihlášení; server neví, kdo je uživatel, '
@@ -43,7 +41,7 @@ export function createServer(api: CwgApi = new CwgApi()): McpServer {
       order, limit, offset,
     }),
     annotations: readOnly,
-  }, args => run(() => service.search(args)));
+  }, (args, ctx) => run(api, ctx.mcpReq.signal, service => service.search(args)));
 
   server.registerTool('get_cwg', {
     title: 'Detail CWG',
@@ -54,7 +52,7 @@ export function createServer(api: CwgApi = new CwgApi()): McpServer {
       include_owners: z.boolean().default(false).describe('Přidat i všechny, kdo CWG mají ve sbírce. Seznam může mít stovky jmen, žádej ho jen při potřebě. private_owners je počet skrytých se soukromým profilem.'),
     }),
     annotations: readOnly,
-  }, args => run(() => service.detail(args, args.include_owners)));
+  }, (args, ctx) => run(api, ctx.mcpReq.signal, service => service.detail(args, args.include_owners)));
 
   server.registerTool('list_user_cwg', {
     title: 'Seznam CWG uživatele',
@@ -65,25 +63,26 @@ export function createServer(api: CwgApi = new CwgApi()): McpServer {
       text, tags, order, limit, offset,
     }),
     annotations: readOnly,
-  }, args => run(() => service.userList(args)));
+  }, (args, ctx) => run(api, ctx.mcpReq.signal, service => service.userList(args)));
 
   server.registerTool('find_user', {
     title: 'Najít sběratele',
     description: 'Najde uživatele CWG Kolekce podle části jména a vrátí velikost jejich sbírky a nabídky. U soukromých profilů (private) velikosti nevrací.',
     inputSchema: z.object({ name: z.string().min(1).describe('Část jména.'), limit }),
     annotations: readOnly,
-  }, args => run(() => service.findUsers(args.name, args.limit)));
+  }, (args, ctx) => run(api, ctx.mcpReq.signal, service => service.findUsers(args.name, args.limit)));
 
   server.registerTool('compare_trade', {
     title: 'Porovnat pro výměnu',
-    description: 'Porovná dva sběratele pro výměnu, oběma směry: co jeden nabízí a druhý to nemá ve sbírce ani mezi nechtěnými. Sháněná CWG jsou první a mají wanted. U velkých nabídek může trvat desítky sekund.',
+    description: 'Porovná dva sběratele pro výměnu, oběma směry: co jeden nabízí a druhý to nemá ve sbírce ani mezi nechtěnými. Sháněná CWG jsou první a mají wanted. U velkých nabídek může trvat desítky sekund, další stránky jsou pak rychlé. Výsledek může být až 5 minut starý.',
     inputSchema: z.object({
       user_a: z.string().min(1).describe('Celé jméno prvního sběratele.'),
       user_b: z.string().min(1).describe('Celé jméno druhého sběratele.'),
-      limit: z.number().int().min(1).max(500).default(50).describe('Nejvýš kolik CWG vypsat v každém směru. Počty jsou vždy celkové.'),
+      limit: z.number().int().min(1).max(100).default(50).describe('Nejvýš kolik CWG vypsat v každém směru. Počty jsou vždy celkové.'),
+      offset,
     }),
     annotations: readOnly,
-  }, args => run(() => service.compareTrade(args.user_a, args.user_b, args.limit)));
+  }, (args, ctx) => run(api, ctx.mcpReq.signal, service => service.compareTrade(args.user_a, args.user_b, args.limit, args.offset)));
 
   server.registerTool('list_tags', {
     title: 'Štítky katalogu',
@@ -93,7 +92,7 @@ export function createServer(api: CwgApi = new CwgApi()): McpServer {
       text: z.string().optional().describe('Část názvu štítku.'),
     }),
     annotations: readOnly,
-  }, args => run(() => service.listTags(args.category, args.text)));
+  }, (args, ctx) => run(api, ctx.mcpReq.signal, service => service.listTags(args.category, args.text)));
 
   return server;
 }

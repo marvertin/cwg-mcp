@@ -1,55 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { CwgApi, CwgError, type Xwg, type XwgFilter } from '../src/api.ts';
+import { CwgApi, CwgError } from '../src/api.ts';
 import { CwgService } from '../src/service.ts';
-
-const USERS = [
-  { id: 1, name: 'Alfa', private: false }, { id: 2, name: 'Beta', private: false }, { id: 3, name: 'Alfa & spol', private: false }, { id: 4, name: 'Tajný', private: true },
-];
-const TAGS = [
-  { id: 'country', name: 'Country', tags: [{ id: 'Czech', name: 'Czech', count: 5 }, { id: 'Neznámý', name: 'Unknown', count: 1 }, { id: 'Prázdný', name: 'Empty', count: 0 }] },
-  { id: 'origin', name: 'Origin', tags: [{ id: 'Osobní', name: 'Personal', count: 9 }, { id: 'Neznámý', name: 'Unknown', count: 2 }] },
-];
-type Lists = Record<string, Partial<Record<'offered' | 'collected' | 'wanted' | 'not_wanted', number[]>>>;
-
-/** Falešné API: seznamy uživatelů s průnikem filtrů a stránkováním jako skutečné API. */
-function fake(lists: Lists = {}, catalogue = 1000) {
-  const queries: { filter: XwgFilter; display: { limit: number; offset?: number } }[] = [];
-  let running = 0, maxRunning = 0;
-  const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status });
-  const fetchImpl = (async (input: string, init?: RequestInit) => {
-    maxRunning = Math.max(maxRunning, ++running);
-    await new Promise(r => setTimeout(r, 1));
-    running--;
-    const url = new URL(input);
-    if (url.pathname.endsWith('/tags/categories')) return json(TAGS);
-    if (url.pathname.endsWith('/users/query')) {
-      const { ids, names, search } = JSON.parse(String(init?.body)).filter;
-      const items = USERS.filter(u => ids?.includes(u.id)
-        || names?.some((n: string) => u.name.toLowerCase() === n.toLowerCase())
-        || search?.some((n: string) => u.name.toLowerCase().includes(n.toLowerCase())));
-      return json({ items, count: items.length });
-    }
-    const query = JSON.parse(String(init?.body));
-    queries.push(query);
-    let ids = query.filter.ids ?? Array.from({ length: catalogue }, (_, i) => i + 1);
-    for (const key of ['offered', 'collected', 'wanted', 'not_wanted'] as const) {
-      const user = query.filter[key]?.[0];
-      if (user) ids = ids.filter((id: number) => lists[user]?.[key]?.includes(id));
-    }
-    // Sudá id mají katalogové číslo.
-    if (query.filter.include_unofficial === false) ids = ids.filter((id: number) => id % 2 === 0);
-    if (query.filter.include_official === false) ids = ids.filter((id: number) => id % 2 === 1);
-    const { offset = 0, limit } = query.display;
-    const items: Xwg[] = ids.slice(offset, offset + limit).map((id: number) => ({
-      id, name: `CWG ${id}`,
-      offered: [{ pieces: 9, comment: 'cizí', user: USERS[2]! }, { pieces: 2, comment: null, user: USERS[0]! }],
-      collected: [{ date: '2020-01-01', pieces: 1, user: USERS[1]! }, { date: '2020-01-01', pieces: 1, user: USERS[3]! }],
-    }));
-    return json({ items, count: ids.length });
-  }) as unknown as typeof fetch;
-  return { service: new CwgService(new CwgApi('http://test', fetchImpl)), queries, maxRunning: () => maxRunning };
-}
+import { fake } from './fake.ts';
 
 test('výměna vynechá vlastněná a nechtěná CWG, sháněná dá první', async () => {
   const { service } = fake({
@@ -88,6 +41,7 @@ test('soukromý profil: seznamy, porovnání ani počty server nevydá', async (
   await assert.rejects(service.compareTrade('Alfa', 'Tajný', 5), /soukromý profil/);
   assert.equal(queries.length, 0);
   assert.deepEqual((await service.findUsers('taj', 5)).items, [{ id: 4, name: 'Tajný', private: true }]);
+  await assert.rejects(service.userList({ user: 'Nejasný', list: 'offers', order: 'name', limit: 5, offset: 0 }), /soukromý profil/);
 });
 
 test('štítky: id i anglický název, stejné id ve více kategoriích, neznámý je chyba', async () => {
@@ -96,6 +50,9 @@ test('štítky: id i anglický název, stejné id ve více kategoriích, neznám
   await search(['czech', 'Personal']);
   assert.deepEqual(queries[0]!.filter.tags, [{ category: 'country', name: 'Czech' }, { category: 'origin', name: 'Osobní' }]);
   await assert.rejects(search(['Nesmysl']), CwgError);
+  await assert.rejects(search(['Neznámý']), /„country:Neznámý“ nebo „origin:Neznámý“/);
+  await search(['origin:neznámý']);
+  assert.deepEqual(queries.at(-1)!.filter.tags, [{ category: 'origin', name: 'Neznámý' }]);
 });
 
 test('stránkování vrací next_offset jen když je co číst dál', async () => {
@@ -141,4 +98,44 @@ test('chyby API a sítě jsou srozumitelné a neblokují další dotazy', async 
   const query = () => api.queryXwg({}, { attributes: ['id'] });
   for (const pattern of [/příliš mnoho/, /připojit/, /JSON/]) await assert.rejects(query(), pattern);
   assert.equal((await query()).count, 0);
+});
+
+test('výměna se dá dočíst po stránkách', async () => {
+  const { service, queries } = fake({ Alfa: { offered: [1, 2, 3] }, Beta: { offered: [4] } });
+  const first = (await service.compareTrade('Alfa', 'Beta', 2)).directions;
+  assert.deepEqual(first.map(d => d.next_offset), [2, undefined]);
+  const before = queries.length;
+  const second = (await service.compareTrade('Alfa', 'Beta', 2, 2)).directions;
+  assert.equal(queries.length, before); // další stránka se nestahuje znovu
+  assert.deepEqual(second.map(d => d.items.map(i => i.id)), [[3], []]);
+  assert.deepEqual(second.map(d => d.next_offset), [undefined, undefined]);
+});
+
+test('po chybě nebo zrušení už volání neposílá další dotazy, ostatní volání běží dál', async () => {
+  let calls = 0, failFrom = 5;
+  const api = new CwgApi('http://test', (async (input: string, init?: RequestInit) => {
+    calls++;
+    const fail = calls === failFrom;
+    await new Promise(r => setTimeout(r, 1));
+    init?.signal?.throwIfAborted();
+    if (fail) return new Response('{}', { status: 429 });
+    const names = JSON.parse(String(init?.body)).filter.names;
+    if (input.endsWith('/users/query')) return Response.json({ items: [{ id: names[0].length, name: names[0], private: false }], count: 1 });
+    return Response.json({ items: [{ id: 1 }], count: 5000 });
+  }) as unknown as typeof fetch);
+  const settle = () => new Promise(r => setTimeout(r, 50));
+
+  await assert.rejects(new CwgService(api.forCall()).compareTrade('A', 'BB', 5), /příliš mnoho/);
+  await settle();
+  assert.ok(calls <= 8, `po chybě odešlo celkem ${calls} dotazů`);
+
+  failFrom = Infinity;
+  const cancel = new AbortController();
+  const running = new CwgService(api.forCall(cancel.signal)).compareTrade('A', 'BB', 5);
+  setTimeout(() => cancel.abort(), 10);
+  await assert.rejects(running, /zrušen/);
+  const atCancel = calls;
+  await settle();
+  assert.equal(calls, atCancel);
+  assert.equal((await api.forCall().queryXwg({}, { attributes: ['id'] })).count, 5000);
 });

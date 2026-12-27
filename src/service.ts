@@ -119,7 +119,7 @@ export class CwgService {
       [...USER_ATTRIBUTES, 'registration_date', 'last_login', 'total.unique', 'offers.unique'], limit);
     return {
       total: count,
-      items: items.map(u => u.private ? { id: u.id, name: u.name, private: true } : ({
+      items: items.map(u => u.private !== false ? { id: u.id, name: u.name, private: true } : ({
         id: u.id,
         name: u.name,
         collected: u.total?.unique,
@@ -132,10 +132,10 @@ export class CwgService {
   }
 
   /** Co si dva sběratelé mohou navzájem dát ze svých nabídek. */
-  async compareTrade(nameA: string, nameB: string, limit: number) {
+  async compareTrade(nameA: string, nameB: string, limit: number, offset = 0) {
     const [a, b] = await Promise.all([this.#publicUser(nameA), this.#publicUser(nameB)]);
     if (a.id === b.id) throw new CwgError('Pro porovnání zadej dva různé uživatele.');
-    const [aToB, bToA] = await Promise.all([this.#canGive(a, b, limit), this.#canGive(b, a, limit)]);
+    const [aToB, bToA] = await Promise.all([this.#canGive(a, b, limit, offset), this.#canGive(b, a, limit, offset)]);
     return { directions: [aToB, bToA] };
   }
 
@@ -156,7 +156,18 @@ export class CwgService {
     };
   }
 
-  async #canGive(from: User, to: User, limit: number) {
+  async #canGive(from: User, to: User, limit: number, offset: number) {
+    const { usable, ...totals } = await this.#api.remember(`trade:${from.id}>${to.id}`, () => this.#usable(from, to));
+    return {
+      from: from.name,
+      to: to.name,
+      ...totals,
+      next_offset: offset + limit < usable.length ? offset + limit : undefined,
+      items: usable.slice(offset, offset + limit),
+    };
+  }
+
+  async #usable(from: User, to: User) {
     const offered: XwgFilter = { offered: [from.name] };
     const [offers, owned, unwanted, wanted] = await Promise.all([
       this.#api.queryAllXwg(offered, ['id', 'name', 'version', 'cat_no', 'offered'], MAX_OFFERS),
@@ -170,22 +181,21 @@ export class CwgService {
     const usable = offers.items
       .filter(x => wantedIds.has(x.id) || (!ownedIds.has(x.id) && !unwantedIds.has(x.id)))
       .sort((x, y) => Number(wantedIds.has(y.id)) - Number(wantedIds.has(x.id))
-        || (x.name ?? '').localeCompare(y.name ?? '', 'cs'));
-    return {
-      from: from.name,
-      to: to.name,
-      offers_total: offers.count,
-      offers_incomplete: offers.items.length < offers.count || undefined,
-      usable_total: usable.length,
-      wanted_total: usable.filter(x => wantedIds.has(x.id)).length,
-      items: usable.slice(0, limit).map(x => {
+        || (x.name ?? '').localeCompare(y.name ?? '', 'cs') || x.id - y.id)
+      .map(x => {
         const offer = x.offered?.find(o => o.user.id === from.id);
         return {
           id: x.id, name: x.name, version: x.version, cat_no: x.cat_no ?? undefined,
           wanted: wantedIds.has(x.id) || undefined,
           pieces: offer?.pieces, offer_comment: offer?.comment || undefined, url: xwgUrl(x.id),
         };
-      }),
+      });
+    return {
+      offers_total: offers.count,
+      offers_incomplete: offers.items.length < offers.count || undefined,
+      usable_total: usable.length,
+      wanted_total: usable.filter(x => x.wanted).length,
+      usable,
     };
   }
 
@@ -222,7 +232,7 @@ export class CwgService {
   /** Soukromé profily respektujeme: jejich sbírku ani seznamy nečteme. */
   async #publicUser(name: string): Promise<User> {
     const user = await this.#user(name);
-    if (user.private) throw new CwgError(`Uživatel „${user.name}“ má soukromý profil, jeho sbírka ani seznamy nejsou veřejné.`);
+    if (user.private !== false) throw new CwgError(`Uživatel „${user.name}“ má soukromý profil, jeho sbírka ani seznamy nejsou veřejné.`);
     return user;
   }
 
@@ -239,11 +249,16 @@ export class CwgService {
   async #resolveTags(tags: string[]) {
     const all = (await this.#api.tagCategories()).flatMap(c => c.tags.map(t => ({ category: c.id, id: t.id, name: t.name })));
     return tags.flatMap(tag => {
-      const byId = all.filter(t => sameName(t.id, tag));
-      const found = byId.length ? byId : all.filter(t => sameName(t.name, tag));
+      const byId = all.filter(t => sameName(t.id, tag) || sameName(`${t.category}:${t.id}`, tag));
+      const found = byId.length ? byId : all.filter(t => sameName(t.name, tag) || sameName(`${t.category}:${t.name}`, tag));
       if (found.length === 0) throw new CwgError(`Štítek „${tag}“ neexistuje. Platné štítky vypíše nástroj list_tags.`);
       const unique = new Map(found.map(t => [`${t.category}/${t.id}`, { category: t.category, name: t.id }]));
-      return [...unique.values()];
+      const matches = [...unique.values()];
+      // Různé kategorie znamenají „a zároveň“, tiše vybrat všechny by výsledek nečekaně zúžilo.
+      if (new Set(matches.map(t => t.category)).size > 1) {
+        throw new CwgError(`Štítek „${tag}“ je ve více kategoriích. Upřesni ho: ${matches.map(t => `„${t.category}:${t.name}“`).join(' nebo ')}.`);
+      }
+      return matches;
     });
   }
 }

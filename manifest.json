@@ -2,7 +2,7 @@
   "manifest_version": "0.3",
   "name": "cwg-mcp",
   "display_name": "CWG Kolekce (neoficiální)",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Katalog CWG, sbírky, nabídky a porovnání pro výměnu z webu cwg-kolekce.eu. Jen pro čtení, bez přihlášení.",
   "author": {
     "name": "Martin Veverka",
@@ -51,7 +51,7 @@
       "linux"
     ],
     "runtimes": {
-      "node": ">=20"
+      "node": ">=20.3"
     }
   },
   "homepage": "https://github.com/marvertin/cwg-mcp",

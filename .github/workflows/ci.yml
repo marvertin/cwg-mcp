@@ -6,26 +6,35 @@ on:
   pull_request:
     branches: [main]
 
+permissions:
+  contents: read
+
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           cache: npm
-      - run: npm ci
+      - run: npm ci --ignore-scripts
       - run: npm run typecheck
       - run: npm test
-      - run: npm run build
-      # Testy potřebují novější Node.js, sestavený server má běžet i na verzi 20.
-      - uses: actions/setup-node@v4
+      - run: npm run bundle
+      # Testy potřebují novější Node.js, server z balíčku má běžet i na verzi 20.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 20
-      - name: Sestavený server odpoví na Node.js 20
+      - name: Server z balíčku vypíše nástroje na Node.js 20
         run: |
           node --version
-          REQ='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"ci","version":"0"}}}'
-          (echo "$REQ"; sleep 3) | timeout 20 node dist/index.js | tee out.json
-          grep -q '"name":"cwg-mcp"' out.json
+          {
+            echo '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"ci","version":"0"}}}'
+            echo '{"jsonrpc":"2.0","method":"notifications/initialized"}'
+            echo '{"jsonrpc":"2.0","id":2,"method":"tools/list"}'
+            sleep 3
+          } | timeout 20 node build/mcpb/dist/index.js > out.json
+          grep -q '"name":"compare_trade"' out.json
