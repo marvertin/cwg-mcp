@@ -68,6 +68,8 @@ Jiní klienti MCP potřebují stejný příkaz, `node /cesta/k/cwg-mcp/dist/inde
 
 ## Vývoj
 
+Testy a skripty spouštějí TypeScript přímo, pro vývoj proto potřebuješ Node.js 24 nebo novější. Sestavený server běží i na Node.js 20.
+
 ```sh
 npm ci
 npm run typecheck

@@ -13,9 +13,19 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 24
           cache: npm
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
+      # Testy potřebují novější Node.js, sestavený server má běžet i na verzi 20.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Sestavený server odpoví na Node.js 20
+        run: |
+          node --version
+          REQ='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"ci","version":"0"}}}'
+          (echo "$REQ"; sleep 3) | timeout 20 node dist/index.js | tee out.json
+          grep -q '"name":"cwg-mcp"' out.json
