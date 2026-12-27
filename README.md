@@ -33,12 +33,41 @@ Sbírky a seznamy uživatelů se soukromým profilem server nezobrazuje, stejně
 
 ## Instalace
 
+**Server musíš do své AI aplikace jednou přidat.** Sama ho nenajde a bez něj se bude snažit hledat na webu. Vyber si podle toho, co používáš:
+
+- Claude Desktop: [otevři stažený soubor](#claude-desktop)
+- ChatGPT na počítači: [jeden příkaz v terminálu](#chatgpt-na-počítači)
+- Claude Code, Codex a další: [jeden příkaz](#claude-code-codex-a-další-klienti-mcp)
+- chat na webu nebo v mobilu: nefunguje, server běží na tvém počítači
+
+Claude Code a Codex to zvládnou i samy, stačí jim napsat:
+
+> Přidej mi MCP server cwg podle návodu na https://github.com/marvertin/cwg-mcp
+
+Po přidání aplikaci restartuj, založ nový chat a zkus: „Pomocí nástroje cwg zjisti, kdo nabízí cwg00045.“
+
 ### Claude Desktop
 
 1. Stáhni `cwg-mcp.mcpb` z [posledního vydání](https://github.com/marvertin/cwg-mcp/releases/latest).
 2. Otevři stažený soubor (nebo ho přetáhni do okna Claude Desktop) a potvrď instalaci.
 
 Node.js instalovat nemusíš, Claude Desktop ho má v sobě. Na novou verzi přejdeš stejně: stáhni a otevři nový `cwg-mcp.mcpb`.
+
+### ChatGPT na počítači
+
+Vyzkoušeno na Macu s aplikací ChatGPT, která obsahuje Codex. Potřebuješ [Node.js](https://nodejs.org/) 20.3 nebo novější.
+
+1. V terminálu spusť:
+
+   ```sh
+   N=$(dirname "$(which npx)")
+   /Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex mcp add cwg --env PATH="$N:/usr/bin:/bin" -- "$N/npx" -y cwg-mcp
+   ```
+
+2. Aplikaci úplně ukonči (Cmd+Q) a znovu otevři.
+3. Založ nový chat.
+
+Když ChatGPT místo toho žádá o přístup k webu v prohlížeči, server nevidí. Zkontroluj, že příkaz prošel a že jsi aplikaci opravdu ukončil(a).
 
 ### Claude Code, Codex a další klienti MCP
 
