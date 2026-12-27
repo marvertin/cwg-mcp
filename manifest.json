@@ -1,0 +1,22 @@
+{
+  "manifest_version": "0.3",
+  "name": "cwg-mcp",
+  "display_name": "CWG Kolekce (neoficiální)",
+  "version": "0.1.0",
+  "description": "Katalog CWG, sbírky, nabídky a porovnání pro výměnu z webu cwg-kolekce.eu. Jen pro čtení, bez přihlášení.",
+  "author": { "name": "cwg-mcp" },
+  "server": {
+    "type": "node",
+    "entry_point": "dist/index.js",
+    "mcp_config": { "command": "node", "args": ["${__dirname}/dist/index.js"] }
+  },
+  "tools": [
+    { "name": "search_cwg", "description": "Hledá v katalogu CWG" },
+    { "name": "get_cwg", "description": "Detail CWG" },
+    { "name": "list_user_cwg", "description": "Sbírka, nabídka, sháněná a nechtěná CWG uživatele" },
+    { "name": "find_user", "description": "Najde sběratele" },
+    { "name": "compare_trade", "description": "Porovná dva sběratele pro výměnu" },
+    { "name": "list_tags", "description": "Štítky katalogu" }
+  ],
+  "compatibility": { "platforms": ["darwin", "win32", "linux"], "runtimes": { "node": ">=20" } }
+}
