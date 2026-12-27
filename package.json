@@ -9,7 +9,8 @@
   },
   "files": [
     "dist",
-    "README.md"
+    "README.md",
+    "LICENSE"
   ],
   "engines": {
     "node": ">=20"
@@ -30,5 +31,22 @@
     "@modelcontextprotocol/client": "^2.6.0",
     "@types/node": "^26.6.12",
     "typescript": "^7.1.2"
-  }
+  },
+  "author": "Martin Veverka",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/marvertin/cwg-mcp.git"
+  },
+  "homepage": "https://github.com/marvertin/cwg-mcp#readme",
+  "bugs": {
+    "url": "https://github.com/marvertin/cwg-mcp/issues"
+  },
+  "keywords": [
+    "mcp",
+    "mcp-server",
+    "cwg",
+    "geocaching",
+    "geocoin"
+  ]
 }

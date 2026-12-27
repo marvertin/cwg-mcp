@@ -1,0 +1,60 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write   # vytvoření GitHub Release
+  id-token: write   # přihlášení do MCP registru přes GitHub OIDC
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+
+      - name: Sestavit balíček .mcpb
+        run: npm run bundle
+
+      - name: Ověřit, že tag odpovídá verzi
+        run: |
+          test "v$(node -p "require('./package.json').version")" = "${GITHUB_REF_NAME}" \
+            || { echo "Tag ${GITHUB_REF_NAME} neodpovídá verzi v package.json"; exit 1; }
+
+      - name: Vytvořit GitHub Release a nahrát .mcpb
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "${GITHUB_REF_NAME}" cwg-mcp.mcpb --generate-notes --verify-tag
+
+      - name: Doplnit do server.json verzi a otisk balíčku
+        run: |
+          export SHA=$(shasum -a 256 cwg-mcp.mcpb | cut -d' ' -f1)
+          export URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}/cwg-mcp.mcpb"
+          node -e '
+            const fs = require("fs");
+            const s = JSON.parse(fs.readFileSync("server.json", "utf8"));
+            const v = process.env.GITHUB_REF_NAME.slice(1);
+            s.version = v;
+            for (const p of s.packages) {
+              p.identifier = process.env.URL;
+              p.fileSha256 = process.env.SHA;
+            }
+            fs.writeFileSync("server.json", JSON.stringify(s, null, 2) + "\n");
+          '
+
+      - name: Publikovat do MCP registru
+        continue-on-error: true
+        run: |
+          curl -sSL "https://github.com/modelcontextprotocol/registry/releases/latest/download/mcp-publisher_$(uname -s | tr A-Z a-z)_$(uname -m | sed s/x86_64/amd64/).tar.gz" \
+            | tar xz mcp-publisher
+          ./mcp-publisher login github-oidc
+          ./mcp-publisher publish
