@@ -10,6 +10,14 @@
   "version": "0.1.0",
   "packages": [
     {
+      "registryType": "npm",
+      "identifier": "cwg-mcp",
+      "version": "0.1.0",
+      "transport": {
+        "type": "stdio"
+      }
+    },
+    {
       "registryType": "mcpb",
       "identifier": "https://github.com/marvertin/cwg-mcp/releases/download/v0.1.0/cwg-mcp.mcpb",
       "fileSha256": "0000000000000000000000000000000000000000000000000000000000000000",

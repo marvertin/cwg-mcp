@@ -1,5 +1,9 @@
 # Změny
 
+## 0.1.2 – 2026-12-27
+
+- Server je i na npm: v Claude Code, Codexu a dalších klientech stačí `npx -y cwg-mcp`, nic se nemusí sestavovat.
+
 ## 0.1.1 – 2026-12-27
 
 - `compare_trade`: výsledek se dá číst po stránkách (`offset`, `next_offset`), najednou vypíše nejvýš 100 CWG v každém směru. Dřívějších 500 dělalo odpovědi, které klienti ořezávali.

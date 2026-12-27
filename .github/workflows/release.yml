@@ -6,7 +6,7 @@ on:
 
 permissions:
   contents: write   # vytvoření GitHub Release
-  id-token: write   # přihlášení do registru MCP přes GitHub OIDC
+  id-token: write   # přihlášení do npm a registru MCP přes GitHub OIDC
 
 env:
   PUBLISHER_VERSION: v1.8.45
@@ -24,6 +24,7 @@ jobs:
         with:
           node-version: 24
           package-manager-cache: false
+          registry-url: https://registry.npmjs.org
 
       - name: Ověřit verzi a připravit poznámky k vydání
         run: |
@@ -37,6 +38,16 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run bundle
+
+      # Bez tokenu: npm důvěřuje tomuto workflow (npm trust). Už vydanou verzi přeskočí.
+      - name: Publikovat na npm
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          if [ "$(npm view "cwg-mcp@$VERSION" version 2> /dev/null)" = "$VERSION" ]; then
+            echo "Verze $VERSION už na npm je."
+          else
+            npm publish
+          fi
 
       # Při opakovaném spuštění zůstane balíček, který už si lidé mohli stáhnout.
       - name: Vytvořit GitHub Release
@@ -55,7 +66,9 @@ jobs:
             const fs = require("fs");
             const s = JSON.parse(fs.readFileSync("server.json", "utf8"));
             s.version = process.env.GITHUB_REF_NAME.slice(1);
-            Object.assign(s.packages[0], { identifier: process.env.URL, fileSha256: process.env.SHA });
+            const pkg = type => s.packages.find(p => p.registryType === type);
+            pkg("npm").version = s.version;
+            Object.assign(pkg("mcpb"), { identifier: process.env.URL, fileSha256: process.env.SHA });
             fs.writeFileSync("server.json", JSON.stringify(s, null, 2) + "\n");
           '
 
