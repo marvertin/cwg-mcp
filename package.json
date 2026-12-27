@@ -1,7 +1,7 @@
 {
   "name": "cwg-mcp",
-  "version": "0.1.1",
-  "private": true,
+  "version": "0.1.2",
+  "mcpName": "io.github.marvertin/cwg-mcp",
   "description": "Neoficiální MCP server pro CWG Kolekci (cwg-kolekce.eu): katalog, sbírky, nabídky a výměny. Jen pro čtení.",
   "type": "module",
   "bin": {
@@ -10,7 +10,8 @@
   "files": [
     "dist",
     "README.md",
-    "LICENSE"
+    "LICENSE",
+    "CHANGELOG.md"
   ],
   "engines": {
     "node": ">=20.3"
@@ -20,7 +21,8 @@
     "typecheck": "tsc --noEmit",
     "test": "node --test test/*.test.ts",
     "smoke": "node scripts/smoke.ts",
-    "bundle": "npm run build && node scripts/bundle.ts"
+    "bundle": "npm run build && node scripts/bundle.ts",
+    "prepack": "npm run build"
   },
   "dependencies": {
     "@modelcontextprotocol/server": "^2.6.0",

@@ -2,6 +2,7 @@
 
 [![CI](https://github.com/marvertin/cwg-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/marvertin/cwg-mcp/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/marvertin/cwg-mcp)](https://github.com/marvertin/cwg-mcp/releases/latest)
+[![npm](https://img.shields.io/npm/v/cwg-mcp)](https://www.npmjs.com/package/cwg-mcp)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 Neoficiální MCP server pro [CWG Kolekci](https://www.cwg-kolekce.eu/). Zpřístupní AI asistentům katalog CWG (a SWG, AWG, PWG…), sbírky a nabídky k výměně. Funguje v klientech, které umějí spustit místní server MCP, například v Claude nebo Codexu.
@@ -41,27 +42,18 @@ Node.js instalovat nemusíš, Claude Desktop ho má v sobě. Na novou verzi pře
 
 ### Claude Code, Codex a další klienti MCP
 
-Potřebuješ Node.js 20.3 nebo novější. Server sestav ze zdrojů:
-
-```sh
-git clone https://github.com/marvertin/cwg-mcp.git
-cd cwg-mcp
-npm ci
-npm run build
-```
-
-a přidej ho do klienta.
+Potřebuješ [Node.js](https://nodejs.org/) 20.3 nebo novější. Server se stáhne z npm sám při prvním spuštění.
 
 Claude Code:
 
 ```sh
-claude mcp add --scope user cwg -- node /cesta/k/cwg-mcp/dist/index.js
+claude mcp add --scope user cwg -- npx -y cwg-mcp
 ```
 
 Codex:
 
 ```sh
-codex mcp add cwg -- node /cesta/k/cwg-mcp/dist/index.js
+codex mcp add cwg -- npx -y cwg-mcp
 ```
 
 Jiní klienti potřebují stejný příkaz s přenosem stdio. Mnozí ho čtou z konfigurace v tomto tvaru:
@@ -69,18 +61,20 @@ Jiní klienti potřebují stejný příkaz s přenosem stdio. Mnozí ho čtou z 
 ```json
 {
   "mcpServers": {
-    "cwg": { "command": "node", "args": ["/cesta/k/cwg-mcp/dist/index.js"] }
+    "cwg": { "command": "npx", "args": ["-y", "cwg-mcp"] }
   }
 }
 ```
 
-Na novou verzi přejdeš příkazem `git pull && npm ci && npm run build` ve složce projektu a restartem klienta.
+Na novou verzi přejdeš tak, že v příkazu místo `cwg-mcp` napíšeš `cwg-mcp@latest` a klienta restartuješ.
 
 ## Vývoj
 
 Testy a skripty spouštějí TypeScript přímo, pro vývoj proto potřebuješ Node.js 24 nebo novější. Sestavený server běží i na Node.js 20.3.
 
 ```sh
+git clone https://github.com/marvertin/cwg-mcp.git
+cd cwg-mcp
 npm ci
 npm run typecheck
 npm test          # testy s falešným API, bez internetu
@@ -88,6 +82,8 @@ npm run build
 npm run smoke     # ostrá zkouška nad skutečným webem, potřebuje internet
 npm run bundle    # vytvoří cwg-mcp.mcpb
 ```
+
+Vlastní sestavení přidáš do klienta příkazem `node /cesta/k/cwg-mcp/dist/index.js`.
 
 Server posílá na web nejvýš tři dotazy najednou. Dokumentace API: <https://www.cwg-kolekce.eu/api/v2/docs>.
 
@@ -106,7 +102,7 @@ Každý push a pull request do `main` projde v GitHub Actions typovou kontrolou,
    git push origin v0.2.0
    ```
 
-Workflow `Release` pak sestaví `cwg-mcp.mcpb`, vytvoří GitHub Release s balíčkem a zveřejní novou verzi v [registru MCP serverů](https://registry.modelcontextprotocol.io/) jako `io.github.marvertin/cwg-mcp`.
+Workflow `Release` pak vydá balíček na npm, sestaví `cwg-mcp.mcpb`, vytvoří GitHub Release s balíčkem a zveřejní novou verzi v [registru MCP serverů](https://registry.modelcontextprotocol.io/) jako `io.github.marvertin/cwg-mcp`.
 
 ## Licence
 

@@ -57,3 +57,11 @@ test('chyby přes protokol: srozumitelná hláška a isError, neplatný vstup se
   assert.equal(queries.length, 0);
   await client.close();
 });
+
+test('jméno pro registr MCP souhlasí v package.json, server.json i README', () => {
+  const pkg = JSON.parse(readFileSync('package.json', 'utf8'));
+  const server = JSON.parse(readFileSync('server.json', 'utf8'));
+  assert.equal(pkg.mcpName, server.name);
+  assert.equal(server.packages.find((p: { registryType: string }) => p.registryType === 'npm').identifier, pkg.name);
+  assert.ok(readFileSync('README.md', 'utf8').includes(`mcp-name: ${server.name}`));
+});
